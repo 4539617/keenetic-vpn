@@ -59,33 +59,54 @@ docker build --target api     -t vpn-api .
 docker build --target gateway -t vpn-gateway .
 ```
 
-## Серверная установка
+## Быстрый старт
 
-### 1. API сервер
+### 1. Развернуть сервер на VPS (Ubuntu/Debian/CentOS)
 
 ```bash
-# Создать директорию для БД
-mkdir -p /var/lib/vpn-api
+curl -fsSL https://raw.githubusercontent.com/4539617/keenetic-vpn/master/server-install.sh | sh
+```
 
-# Запустить API сервер
+Скрипт сам:
+- установит Go, соберёт все бинари
+- создаст systemd-юниты `vpn-api`, `vpn-gateway`, `vpn-relay`
+- настроит nginx для раздачи `vpn-core` клиентам
+- выведет ключ активации и готовую команду для Keenetic
+
+### 2. Установить клиент на Keenetic
+
+После завершения `server-install.sh` он напечатает готовую команду вида:
+
+```bash
+API_BASE=https://ВАШ_VPS:8443 \
+BIN_BASE=http://ВАШ_VPS:8080/bin \
+VPN_SERVER_PEER=ВАШ_VPS:56000 \
+ACTIVATION_KEY=<ключ из summary> \
+sh <(curl -fsSL https://raw.githubusercontent.com/4539617/keenetic-vpn/master/install.sh)
+```
+
+## Серверная установка (ручная)
+
+### API сервер
+
+```bash
 ./vpn-api \
   -listen :8443 \
   -db /var/lib/vpn-api/keys.db \
-  -peer YOUR_GATEWAY_IP:56000 \
-  -relay YOUR_RELAY_IP:56004 \
-  -admin-key YOUR_SECRET_ADMIN_KEY
+  -peer ВАШ_IP:56000 \
+  -relay ВАШ_IP:56004 \
+  -admin-key ВАШ_СЕКРЕТНЫЙ_КЛЮЧ
 
-# Создать ключ для клиента
+# Создать ключ активации для клиента
 curl -s -X POST http://localhost:8443/admin/keys \
-  -H "X-Admin-Key: YOUR_SECRET_ADMIN_KEY" \
+  -H "X-Admin-Key: ВАШ_СЕКРЕТНЫЙ_КЛЮЧ" \
   -H "Content-Type: application/json" \
   -d '{"expires_in":"8760h"}'
 ```
 
-### 2. VPN шлюз
+### VPN шлюз
 
 ```bash
-# Запустить шлюз (требует root и TUN)
 ./vpn-gateway \
   -listen :56000 \
   -tun wdttraw0 \
@@ -94,16 +115,16 @@ curl -s -X POST http://localhost:8443/admin/keys \
   -nat-iface eth0
 ```
 
-## Установка на Keenetic
+## Установка на Keenetic (ручная)
 
 ```bash
 # Установить Entware (если не установлен)
 # https://help.keenetic.com/hc/ru/articles/360021214380
 
-# Запустить установщик
-wget -O /tmp/install.sh https://your-server/install.sh
-sh /tmp/install.sh install
-# Введите ключ активации при запросе
+API_BASE=https://ВАШ_VPS:8443 \
+BIN_BASE=http://ВАШ_VPS:8080/bin \
+VPN_SERVER_PEER=ВАШ_VPS:56000 \
+sh <(curl -fsSL https://raw.githubusercontent.com/4539617/keenetic-vpn/master/install.sh)
 ```
 
 ## Режимы маршрутизации

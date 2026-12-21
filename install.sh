@@ -8,7 +8,7 @@
 #   BIN_BASE=http://YOUR_VPS:8080/bin \
 #   VPN_SERVER_PEER=YOUR_VPS:56000 \
 #   VPN_SERVER_RELAY=YOUR_VPS:56004 \
-#   sh <(curl -fsSL https://raw.githubusercontent.com/YOUR/REPO/main/keenetic/install.sh)
+#   sh <(curl -fsSL https://raw.githubusercontent.com/4539617/keenetic-vpn/master/install.sh)
 #
 #   Или с ключом активации напрямую:
 #   ACTIVATION_KEY=abc123 API_BASE=https://YOUR_VPS:8443 ... sh install.sh

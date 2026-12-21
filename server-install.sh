@@ -17,7 +17,7 @@ set -e
 ##############################################################################
 # DEFAULTS (can be overridden via CLI flags)
 ##############################################################################
-GITHUB_REPO="YOUR/REPO"           # <-- заменить на свой реп
+GITHUB_REPO="4539617/keenetic-vpn"
 GITHUB_BRANCH="main"
 INSTALL_DIR="/opt/vpn-server"
 DATA_DIR="/var/lib/vpn-server"
