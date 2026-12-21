@@ -1,5 +1,3 @@
-version: "3.9"
-
 # ============================================================
 # VPN Server stack
 # ============================================================
@@ -39,11 +37,6 @@ services:
       - "-token-ttl=24h"
     networks:
       - vpn-internal
-    healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:8443/v1/health"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
 
   # ----------------------------------------------------------
   # VPN Gateway — основной туннельный шлюз (порт 56000)

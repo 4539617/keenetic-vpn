@@ -205,7 +205,7 @@ cd "$INSTALL_DIR"
 
 # Build images
 info "Building Docker images (this may take 3-5 minutes on first run)..."
-docker compose build --quiet
+docker compose build
 
 # Start stack
 docker compose up -d
