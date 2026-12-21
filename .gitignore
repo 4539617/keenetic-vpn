@@ -1,0 +1,11 @@
+﻿# Go build artifacts
+server/bin/
+*.exe
+
+# SQLite
+*.db
+*.db-wal
+*.db-shm
+
+# State
+state/
