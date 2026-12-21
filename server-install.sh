@@ -30,8 +30,10 @@ ADMIN_KEY=""
 # COLORS
 ##############################################################################
 if [ -t 1 ]; then
-    RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
-    BLUE='\033[0;34m'; BOLD='\033[1m'; NC='\033[0m'
+    # Реальный ESC-байт: иначе heredoc выводит "\033" буквально
+    ESC=$(printf '\033')
+    RED="${ESC}[0;31m"; GREEN="${ESC}[0;32m"; YELLOW="${ESC}[1;33m"
+    BLUE="${ESC}[0;34m"; BOLD="${ESC}[1m"; NC="${ESC}[0m"
 else
     RED=''; GREEN=''; YELLOW=''; BLUE=''; BOLD=''; NC=''
 fi
@@ -273,16 +275,17 @@ ${BOLD}Создать ещё ключ:${NC}
     -H "Content-Type: application/json" \\
     -d '{"expires_in":"8760h"}'
 
-${BOLD}Установка на Keenetic роутер:${NC}
+${BOLD}Установка на Keenetic роутер (выполнять в SSH Entware):${NC}
+  curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPO}/${GITHUB_BRANCH}/install.sh -o /tmp/vpn-install.sh && \\
   API_BASE="http://${SERVER_IP}:${API_PORT}" \\
   BIN_BASE="http://${SERVER_IP}:${FILES_PORT}/bin" \\
   VPN_SERVER_PEER="${SERVER_IP}:${GATEWAY_PORT}" \\
   VPN_SERVER_RELAY="${SERVER_IP}:${RELAY_PORT}" \\
   ACTIVATION_KEY="${FIRST_KEY:-ВСТАВЬ_КЛЮЧ}" \\
-  sh <(curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPO}/${GITHUB_BRANCH}/keenetic/install.sh)
+  sh /tmp/vpn-install.sh
 
 ${BOLD}Управление:${NC}
-  cd ${INSTALL_DIR}/keenetic
+  cd ${INSTALL_DIR}
   docker compose ps                  # статус
   docker compose logs -f vpn-gateway # логи шлюза
   docker compose restart vpn-api     # перезапуск

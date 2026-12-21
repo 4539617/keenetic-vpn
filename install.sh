@@ -8,7 +8,7 @@
 #   BIN_BASE=http://YOUR_VPS:8080/bin \
 #   VPN_SERVER_PEER=YOUR_VPS:56000 \
 #   VPN_SERVER_RELAY=YOUR_VPS:56004 \
-#   sh <(curl -fsSL https://raw.githubusercontent.com/4539617/keenetic-vpn/master/install.sh)
+#   sh /tmp/vpn-install.sh   # предварительно: curl -fsSL .../master/install.sh -o /tmp/vpn-install.sh
 #
 #   Или с ключом активации напрямую:
 #   ACTIVATION_KEY=abc123 API_BASE=https://YOUR_VPS:8443 ... sh install.sh
@@ -58,8 +58,7 @@ detect_arch() {
     arch=$(uname -m)
     case "$arch" in
         aarch64|arm64)   echo "arm64" ;;
-        armv7l|armv7)    echo "armv7" ;;
-        armv5*)          echo "armv5" ;;
+        armv7*)          echo "arm" ;;
         mips)
             # Keenetic MIPS: check endianness
             if echo "I" | od -to2 | head -1 | grep -q "000011"; then
@@ -409,7 +408,9 @@ download_binary() {
     local name="$1"
     local arch="$2"
     local dest="$BIN_DIR/$name"
-    local url="$BIN_BASE/$arch/$name"
+    # Сервер отдаёт плоский каталог: <BIN_BASE>/vpn-core-<arch> и <BIN_BASE>/SHA256SUMS
+    local remote="$name-$arch"
+    local url="$BIN_BASE/$remote"
 
     log "Downloading $name ($arch)..."
     mkdir -p "$BIN_DIR"
@@ -420,10 +421,10 @@ download_binary() {
 
     # Verify checksum if SHA256SUMS available
     local sumfile="$BIN_DIR/SHA256SUMS"
-    if wget -q -O "$sumfile.tmp" "$BIN_BASE/$arch/SHA256SUMS" 2>/dev/null \
-        || curl -s -o "$sumfile.tmp" "$BIN_BASE/$arch/SHA256SUMS" 2>/dev/null; then
+    if wget -q -O "$sumfile.tmp" "$BIN_BASE/SHA256SUMS" 2>/dev/null \
+        || curl -sf -o "$sumfile.tmp" "$BIN_BASE/SHA256SUMS" 2>/dev/null; then
         local expected
-        expected=$(grep "^[0-9a-f]*  *$name\$" "$sumfile.tmp" | awk '{print $1}')
+        expected=$(grep "^[0-9a-f]*  *$remote\$" "$sumfile.tmp" | awk '{print $1}')
         if [ -n "$expected" ]; then
             local actual
             actual=$(sha256sum "$dest.tmp" | awk '{print $1}')

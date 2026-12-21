@@ -36,7 +36,7 @@
 ## Сборка
 
 ```bash
-cd keenetic/server
+cd server
 
 # API сервер (amd64 Linux)
 go build -o vpn-api ./cmd/api
