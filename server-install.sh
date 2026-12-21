@@ -28,6 +28,7 @@ SYSTEMD_DIR="/etc/systemd/system"
 API_LISTEN_PORT=8443
 GATEWAY_LISTEN_PORT=56000
 RELAY_LISTEN_PORT=56004           # второй gateway (relay), опционально
+SKIP_NGINX=0                      # 1 — не устанавливать/не трогать nginx (если уже занят)
 TUN_NAME="wdttraw0"
 TUN_ADDR="10.100.0.1/16"
 CLIENT_POOL="10.100.1.0/24"
@@ -67,6 +68,7 @@ while [ $# -gt 0 ]; do
         --install-dir)   INSTALL_DIR="$2";         shift 2 ;;
         --skip-firewall) SKIP_FIREWALL=1;          shift ;;
         --skip-build)    SKIP_BUILD=1;             shift ;;
+        --skip-nginx)    SKIP_NGINX=1;             shift ;;
         --repo)          GITHUB_REPO="$2";         shift 2 ;;
         --branch)        GITHUB_BRANCH="$2";       shift 2 ;;
         -h|--help)
@@ -450,33 +452,37 @@ log "Services enabled"
 ##############################################################################
 step "Setting up binary file server"
 
-# Простой HTTP сервер через nginx или встроенный Python (для раздачи vpn-core)
 BIN_SERVE_DIR="$INSTALL_DIR/bin"
 
-if command -v nginx >/dev/null 2>&1 || \
-   { [ "$PKG_MGR" = "apt" ] && apt-get install -y -qq nginx 2>/dev/null; } || \
-   { [ "$PKG_MGR" != "apt" ] && yum install -y -q nginx 2>/dev/null; }; then
+# Write version file
+echo "1" > "$BIN_SERVE_DIR/VERSION"
 
-    NGINX_CONF="/etc/nginx/sites-available/vpn-files"
-    mkdir -p /etc/nginx/sites-available /etc/nginx/sites-enabled
+if [ "$SKIP_NGINX" -eq 1 ]; then
+    warn "--skip-nginx: skipping file server setup"
+    warn "Binaries available at: $BIN_SERVE_DIR"
+    warn "Serve them manually, e.g.: python3 -m http.server 8080 --directory $BIN_SERVE_DIR"
+else
+    # Check if nginx already listens on 8080 (from another service)
+    if ss -tlnp 2>/dev/null | grep -q ':8080 ' || netstat -tlnp 2>/dev/null | grep -q ':8080 '; then
+        warn "Port 8080 already in use — skipping nginx file server (use --skip-nginx to suppress)"
+        warn "Binaries available at: $BIN_SERVE_DIR"
+    elif command -v nginx >/dev/null 2>&1 || \
+       { [ "$PKG_MGR" = "apt" ] && apt-get install -y -qq nginx 2>/dev/null; } || \
+       { [ "$PKG_MGR" != "apt" ] && yum install -y -q nginx 2>/dev/null; }; then
 
-    cat > "$NGINX_CONF" << NGINX_EOF
+        NGINX_CONF="/etc/nginx/sites-available/vpn-files"
+        mkdir -p /etc/nginx/sites-available /etc/nginx/sites-enabled
+
+        cat > "$NGINX_CONF" << NGINX_EOF
 server {
     listen 8080;
     server_name _;
 
-    # Binary downloads for vpn-core clients
     location /bin/ {
         alias ${BIN_SERVE_DIR}/;
         autoindex off;
-        # only expose known files
-        location ~* \.(sha256|txt)\$ { }
-        location ~ ^/bin/vpn-core- { }
-        location = /bin/SHA256SUMS { }
-        location = /bin/VERSION { }
     }
 
-    # Health check
     location = /health {
         return 200 'ok\n';
         add_header Content-Type text/plain;
@@ -484,18 +490,19 @@ server {
 }
 NGINX_EOF
 
-    ln -sf "$NGINX_CONF" /etc/nginx/sites-enabled/vpn-files 2>/dev/null || true
-    # Remove default site if it conflicts
-    rm -f /etc/nginx/sites-enabled/default 2>/dev/null || true
-    nginx -t 2>/dev/null && systemctl enable --now nginx && log "nginx file server configured on :8080"
-
-else
-    warn "nginx not available — no binary file server installed"
-    warn "Clients will need to download vpn-core manually from $BIN_SERVE_DIR"
+        ln -sf "$NGINX_CONF" /etc/nginx/sites-enabled/vpn-files 2>/dev/null || true
+        # Only remove default if it conflicts on port 8080
+        if grep -r 'listen 8080' /etc/nginx/sites-enabled/default 2>/dev/null; then
+            rm -f /etc/nginx/sites-enabled/default
+        fi
+        nginx -t 2>/dev/null && systemctl reload-or-restart nginx \
+            && log "nginx file server configured on :8080" \
+            || warn "nginx config test failed — check /etc/nginx/sites-available/vpn-files"
+    else
+        warn "nginx not available — no binary file server installed"
+        warn "Binaries at: $BIN_SERVE_DIR"
+    fi
 fi
-
-# Write version file
-echo "1" > "$BIN_SERVE_DIR/VERSION"
 
 ##############################################################################
 # FIREWALL
