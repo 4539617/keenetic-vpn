@@ -175,12 +175,12 @@ log "Project at: $INSTALL_DIR"
 ##############################################################################
 step "Writing configuration"
 
-ENV_FILE="$INSTALL_DIR/keenetic/.env"
+# Репо клонируется напрямую в INSTALL_DIR, docker-compose.yml лежит в корне
+ENV_FILE="$INSTALL_DIR/.env"
 
 # Don't overwrite existing .env (preserve user changes)
 if [ -f "$ENV_FILE" ]; then
     info ".env already exists — keeping it (delete to regenerate)"
-    # Update only SERVER_PUBLIC_IP and ADMIN_KEY if they have placeholder values
     sed -i "s|^SERVER_PUBLIC_IP=.*|SERVER_PUBLIC_IP=${SERVER_IP}|" "$ENV_FILE"
 else
     cat > "$ENV_FILE" << ENV_EOF
@@ -201,7 +201,7 @@ fi
 ##############################################################################
 step "Building and starting containers"
 
-cd "$INSTALL_DIR/keenetic"
+cd "$INSTALL_DIR"
 
 # Build images
 info "Building Docker images (this may take 3-5 minutes on first run)..."
@@ -254,7 +254,7 @@ ${BOLD}╔═══════════════════════�
 ╚══════════════════════════════════════════════════════════════╝${NC}
 
 ${BOLD}Сервер:${NC}       ${SERVER_IP}
-${BOLD}Каталог:${NC}      ${INSTALL_DIR}/keenetic/
+${BOLD}Каталог:${NC}      ${INSTALL_DIR}/
 
 ${BOLD}Контейнеры:${NC}
   vpn-api      → ${SERVER_IP}:${API_PORT}     (API управления ключами)
