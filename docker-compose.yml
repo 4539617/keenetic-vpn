@@ -1,0 +1,142 @@
+version: "3.9"
+
+# ============================================================
+# VPN Server stack
+# ============================================================
+# Запуск:
+#   cp .env.example .env   # заполнить переменные
+#   docker compose up -d
+#
+# Обновление:
+#   docker compose pull && docker compose up -d --build
+# ============================================================
+
+services:
+
+  # ----------------------------------------------------------
+  # API server — управление ключами, выдача relay-links
+  # ----------------------------------------------------------
+  vpn-api:
+    build:
+      context: ./server
+      dockerfile: Dockerfile.api
+    image: vpn-api:latest
+    container_name: vpn-api
+    restart: unless-stopped
+    ports:
+      - "${API_PORT:-8443}:8443"
+    volumes:
+      - vpn-data:/data
+    environment:
+      - VPN_PEER=vpn-gateway:56000      # внутренняя сеть compose
+      - VPN_RELAY=vpn-relay:56004
+    command:
+      - "-listen=:8443"
+      - "-db=/data/keys.db"
+      - "-peer=${SERVER_PUBLIC_IP:-127.0.0.1}:${GATEWAY_PORT:-56000}"
+      - "-relay=${SERVER_PUBLIC_IP:-127.0.0.1}:${RELAY_PORT:-56004}"
+      - "-admin-key=${ADMIN_KEY}"
+      - "-token-ttl=24h"
+    networks:
+      - vpn-internal
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8443/v1/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # ----------------------------------------------------------
+  # VPN Gateway — основной туннельный шлюз (порт 56000)
+  # Требует: NET_ADMIN capability + /dev/net/tun
+  # ----------------------------------------------------------
+  vpn-gateway:
+    build:
+      context: ./server
+      dockerfile: Dockerfile.gateway
+    image: vpn-gateway:latest
+    container_name: vpn-gateway
+    restart: unless-stopped
+    ports:
+      - "${GATEWAY_PORT:-56000}:56000/tcp"
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    sysctls:
+      - net.ipv4.ip_forward=1
+    command:
+      - "-listen=:56000"
+      - "-tun=wdttraw0"
+      - "-tun-addr=10.100.0.1/16"
+      - "-pool=10.100.1.0/24"
+      - "-mtu=1420"
+      - "-nat-iface=eth0"
+    networks:
+      - vpn-internal
+    healthcheck:
+      test: ["CMD", "ip", "link", "show", "wdttraw0"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # ----------------------------------------------------------
+  # VPN Relay — резервный шлюз (порт 56004)
+  # ----------------------------------------------------------
+  vpn-relay:
+    build:
+      context: ./server
+      dockerfile: Dockerfile.gateway
+    image: vpn-gateway:latest
+    container_name: vpn-relay
+    restart: unless-stopped
+    ports:
+      - "${RELAY_PORT:-56004}:56000/tcp"
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    sysctls:
+      - net.ipv4.ip_forward=1
+    command:
+      - "-listen=:56000"
+      - "-tun=wdttraw1"
+      - "-tun-addr=10.101.0.1/16"
+      - "-pool=10.101.1.0/24"
+      - "-mtu=1420"
+      - "-nat-iface=eth0"
+    networks:
+      - vpn-internal
+
+  # ----------------------------------------------------------
+  # File server — раздача vpn-core бинарей клиентам (порт 8080)
+  # ----------------------------------------------------------
+  vpn-files:
+    build:
+      context: ./server
+      dockerfile: Dockerfile.files
+    image: vpn-files:latest
+    container_name: vpn-files
+    restart: unless-stopped
+    ports:
+      - "${FILES_PORT:-8080}:8080"
+    networks:
+      - vpn-internal
+
+# ----------------------------------------------------------
+# Volumes
+# ----------------------------------------------------------
+volumes:
+  vpn-data:
+    name: vpn-data
+
+# ----------------------------------------------------------
+# Networks
+# ----------------------------------------------------------
+networks:
+  vpn-internal:
+    name: vpn-internal
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24   # не пересекается с docker0 (172.17) и другими

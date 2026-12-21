@@ -1,0 +1,33 @@
+# Dockerfile.files — static file server for vpn-core client binaries
+# Builds all vpn-core cross-compiled binaries and serves them via nginx
+FROM golang:1.22-alpine AS builder
+WORKDIR /src
+COPY go.mod ./
+RUN go mod download
+COPY . .
+
+# Cross-compile vpn-core for all Keenetic architectures
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64       go build -ldflags="-s -w" -o /out/vpn-core-amd64   ./cmd/vpn-core && \
+    CGO_ENABLED=0 GOOS=linux GOARCH=arm64        go build -ldflags="-s -w" -o /out/vpn-core-arm64   ./cmd/vpn-core && \
+    CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7  go build -ldflags="-s -w" -o /out/vpn-core-arm     ./cmd/vpn-core && \
+    CGO_ENABLED=0 GOOS=linux GOARCH=mips         go build -ldflags="-s -w" -o /out/vpn-core-mips    ./cmd/vpn-core && \
+    CGO_ENABLED=0 GOOS=linux GOARCH=mipsle       go build -ldflags="-s -w" -o /out/vpn-core-mipsle  ./cmd/vpn-core && \
+    cd /out && sha256sum vpn-core-* > SHA256SUMS && echo "1" > VERSION
+
+FROM nginx:alpine
+COPY --from=builder /out/ /usr/share/nginx/html/bin/
+COPY <<'EOF' /etc/nginx/conf.d/default.conf
+server {
+    listen 8080;
+    server_name _;
+    location /bin/ {
+        root /usr/share/nginx/html;
+        autoindex off;
+    }
+    location = /health {
+        return 200 'ok\n';
+        add_header Content-Type text/plain;
+    }
+}
+EOF
+EXPOSE 8080

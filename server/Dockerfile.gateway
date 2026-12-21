@@ -1,0 +1,16 @@
+# Dockerfile.gateway — VPN gateway (needs NET_ADMIN + /dev/net/tun)
+FROM golang:1.22-alpine AS builder
+RUN apk add --no-cache
+WORKDIR /src
+COPY go.mod ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build \
+    -ldflags="-s -w" \
+    -o /out/vpn-gateway ./cmd/gateway
+
+FROM alpine:3.19
+RUN apk add --no-cache iptables iproute2 ca-certificates
+COPY --from=builder /out/vpn-gateway /usr/local/bin/vpn-gateway
+EXPOSE 56000/tcp
+ENTRYPOINT ["/usr/local/bin/vpn-gateway"]
