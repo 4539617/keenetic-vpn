@@ -16,8 +16,8 @@ const (
 	tunPath   = "/dev/net/tun"
 	ifNameMax = 16
 
-	// ioctl codes (Linux)
-	ioctlTUNSETIFF   = 0x400454ca
+	// ioctl codes (Linux). TUNSETIFF зависит от архитектуры (на MIPS другое
+	// кодирование _IOW) — см. tun_ioctl_*.go.
 	ioctlSIOCSIFADDR = 0x8914
 	ioctlSIOCSIFNETMASK = 0x891c
 	ioctlSIOCSIFFLAGS = 0x8914
