@@ -106,13 +106,19 @@ services:
   # ----------------------------------------------------------
   vpn-files:
     build:
-      context: ./server
-      dockerfile: Dockerfile.files
+      context: .                      # корень репо: нужен install.sh
+      dockerfile: server/Dockerfile.files
     image: vpn-files:latest
     container_name: vpn-files
     restart: unless-stopped
     ports:
       - "${FILES_PORT:-8080}:8080"
+    environment:
+      - SERVER_PUBLIC_IP=${SERVER_PUBLIC_IP}
+      - API_PORT=${API_PORT:-8443}
+      - GATEWAY_PORT=${GATEWAY_PORT:-56000}
+      - RELAY_PORT=${RELAY_PORT:-56004}
+      - FILES_PORT=${FILES_PORT:-8080}
     networks:
       - vpn-internal
 
