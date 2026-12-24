@@ -1,8 +1,8 @@
-# Dockerfile.files — static file server for vpn-core client binaries
-# Builds all vpn-core cross-compiled binaries and serves them via nginx
+# Dockerfile.files — static file server for vpn-core client binaries + install.sh
+# Build context = корень репо (нужен install.sh из корня), см. docker-compose.yml
 FROM golang:1.22-alpine AS builder
 WORKDIR /src
-COPY . .
+COPY server/ .
 RUN go mod tidy
 
 # Cross-compile vpn-core for all Keenetic architectures
@@ -15,6 +15,10 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64       go build -ldflags="-s -w" -o /ou
 
 FROM nginx:alpine
 COPY --from=builder /out/ /usr/share/nginx/html/bin/
+# Шаблон установщика: при старте контейнера @SERVER_IP@ и порты подставляются из ENV
+COPY install.sh /opt/install.sh.tpl
+COPY server/files-gen-install.sh /docker-entrypoint.d/40-gen-install.sh
+RUN chmod 755 /docker-entrypoint.d/40-gen-install.sh
 COPY <<'EOF' /etc/nginx/conf.d/default.conf
 server {
     listen 8080;
@@ -22,6 +26,10 @@ server {
     location /bin/ {
         root /usr/share/nginx/html;
         autoindex off;
+    }
+    location = /install.sh {
+        root /usr/share/nginx/html;
+        default_type text/plain;
     }
     location = /health {
         return 200 'ok\n';

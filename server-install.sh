@@ -275,14 +275,10 @@ ${BOLD}Создать ещё ключ:${NC}
     -H "Content-Type: application/json" \\
     -d '{"expires_in":"8760h"}'
 
-${BOLD}Установка на Keenetic роутер (выполнять в SSH Entware):${NC}
-  curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPO}/${GITHUB_BRANCH}/install.sh -o /tmp/vpn-install.sh && \\
-  API_BASE="http://${SERVER_IP}:${API_PORT}" \\
-  BIN_BASE="http://${SERVER_IP}:${FILES_PORT}/bin" \\
-  VPN_SERVER_PEER="${SERVER_IP}:${GATEWAY_PORT}" \\
-  VPN_SERVER_RELAY="${SERVER_IP}:${RELAY_PORT}" \\
-  ACTIVATION_KEY="${FIRST_KEY:-ВСТАВЬ_КЛЮЧ}" \\
-  sh /tmp/vpn-install.sh
+${BOLD}Установка на Keenetic роутер (одна команда в SSH Entware):${NC}
+  wget -qO- http://${SERVER_IP}:${FILES_PORT}/install.sh | ACTIVATION_KEY="${FIRST_KEY:-ВСТАВЬ_КЛЮЧ}" sh
+
+  Весь LAN через VPN:  добавьте  VPN_MODE=white  перед  sh
 
 ${BOLD}Управление:${NC}
   cd ${INSTALL_DIR}

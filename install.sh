@@ -3,25 +3,28 @@
 # Requires: Entware, opkg, iptables, ip, wget/curl
 # Tested on: KeeneticOS 4.x, MIPS/ARM/ARM64
 #
-# Usage (параметры через ENV):
-#   API_BASE=https://YOUR_VPS:8443 \
-#   BIN_BASE=http://YOUR_VPS:8080/bin \
-#   VPN_SERVER_PEER=YOUR_VPS:56000 \
-#   VPN_SERVER_RELAY=YOUR_VPS:56004 \
-#   sh /tmp/vpn-install.sh   # предварительно: curl -fsSL .../master/install.sh -o /tmp/vpn-install.sh
+# Usage — одной командой, скрипт берётся С ВАШЕГО VPS (адреса уже подставлены):
+#   wget -qO- http://YOUR_VPS:8080/install.sh | ACTIVATION_KEY=abc123 sh
+#   (без ACTIVATION_KEY ключ будет запрошен с терминала)
 #
-#   Или с ключом активации напрямую:
-#   ACTIVATION_KEY=abc123 API_BASE=https://YOUR_VPS:8443 ... sh install.sh
+# Копия из GitHub содержит заглушки @SERVER_IP@ и работает только с явными ENV:
+#   API_BASE=http://YOUR_VPS:8443 BIN_BASE=http://YOUR_VPS:8080/bin \
+#   VPN_SERVER_PEER=YOUR_VPS:56000 VPN_SERVER_RELAY=YOUR_VPS:56004 \
+#   ACTIVATION_KEY=abc123 sh install.sh
 
 set -e
 
 ##############################################################################
 # CONFIGURATION — берётся из ENV, с fallback на defaults
 ##############################################################################
-VPN_SERVER_PEER="${VPN_SERVER_PEER:-YOUR_VPS_IP:56000}"   # Gateway server IP:port
-VPN_SERVER_RELAY="${VPN_SERVER_RELAY:-YOUR_VPS_IP:56004}" # Relay/fallback IP:port
-API_BASE="${API_BASE:-https://YOUR_VPS_IP:8443}"           # Your API server base URL
-BIN_BASE="${BIN_BASE:-http://YOUR_VPS_IP:8080/bin}"        # Binary download base URL
+# Токены @...@ подставляет vpn-files при раздаче /install.sh (см. server/files-gen-install.sh)
+VPN_SERVER_PEER="${VPN_SERVER_PEER:-@SERVER_IP@:@GATEWAY_PORT@}"   # Gateway server IP:port
+VPN_SERVER_RELAY="${VPN_SERVER_RELAY:-@SERVER_IP@:@RELAY_PORT@}"   # Relay/fallback IP:port
+API_BASE="${API_BASE:-http://@SERVER_IP@:@API_PORT@}"              # Your API server base URL
+BIN_BASE="${BIN_BASE:-http://@SERVER_IP@:@FILES_PORT@/bin}"        # Binary download base URL
+
+# Entware-утилиты (ip-full, iptables) лежат в /opt/sbin и /opt/bin
+export PATH="/opt/sbin:/opt/bin:/opt/usr/bin:$PATH"
 PANEL_PORT="${PANEL_PORT:-18443}"                          # Web panel TCP port (LAN-side)
 
 # State directory on Keenetic persistent storage
@@ -117,19 +120,16 @@ get_lan_ip() {
     ip addr show "$iface" | awk '/inet / { split($2, a, "/"); print a[1] }' | head -1
 }
 
-# Get LAN CIDR (e.g. 192.168.1.0/24)
+# Get LAN CIDR (e.g. 192.168.1.0/24) — чистый awk, без python3/ipcalc
 get_lan_cidr() {
     local iface="$1"
-    ip addr show "$iface" | awk '/inet / { print $2 }' | head -1 | \
-        python3 -c "
-import sys, ipaddress
-addr = sys.stdin.read().strip()
-n = ipaddress.ip_interface(addr).network
-print(str(n))
-" 2>/dev/null || \
-        # Fallback: manual CIDR calculation via ipcalc (entware)
-        ipcalc -n "$(ip addr show "$iface" | awk '/inet / { print $2 }' | head -1)" | \
-            grep Network | awk '{print $2}'
+    ip addr show "$iface" | awk '/inet / {
+        split($2, a, "/"); split(a[1], o, "."); p = a[2] + 0
+        ip = ((o[1] * 256 + o[2]) * 256 + o[3]) * 256 + o[4]
+        bs = 2 ^ (32 - p); n = int(ip / bs) * bs
+        printf "%d.%d.%d.%d/%d\n", int(n / 16777216) % 256, int(n / 65536) % 256, int(n / 256) % 256, n % 256, p
+        exit
+    }'
 }
 
 # Find a free /30 in 198.18.0.0/15 for container link
@@ -590,7 +590,7 @@ fw_up() {
 
     ip route flush table "\$RT_TABLE" 2>/dev/null || true
     ip route add blackhole default metric 254 table "\$RT_TABLE" 2>/dev/null || true
-    ip route add default via "\$tun_ip" dev "\$TUN_IFACE" metric 1 table "\$RT_TABLE" 2>/dev/null || true
+    ip route add default dev "\$TUN_IFACE" metric 1 table "\$RT_TABLE" 2>/dev/null || true
     ip rule add fwmark "\$FW_MARK" table "\$RT_TABLE" priority 100 2>/dev/null || true
 
     # Forwarding
@@ -655,12 +655,8 @@ run_supervisor() {
     while true; do
         stop_core
 
-        # Install quarantine (fail-closed while reconnecting)
-        iptables -t raw -C PREROUTING -s "\$LAN_CIDR" -j DROP 2>/dev/null || \\
-        iptables -t raw -I PREROUTING -s "\$LAN_CIDR" -j DROP
-        iptables -t raw -C PREROUTING -d "\$LAN_CIDR" -j DROP 2>/dev/null || \\
-        iptables -t raw -I PREROUTING -d "\$LAN_CIDR" -j DROP
-
+        # Карантин на всю LAN здесь НЕ ставим: он рвёт SSH к самому роутеру.
+        # Пока VPN не поднят, fw_down убирает метку, и трафик идёт напрямую.
         start_core "\$current_peer"
 
         if wait_tun; then
@@ -746,21 +742,9 @@ echo "Applying policy mode=\$MODE req=\$REQ_ID"
 ADDR_LIST="\${STATE_DIR}/addr-list-\${REQ_ID}.txt"
 
 # Extract prefixes array and write to addr list file
-python3 - "\$REQUEST" "\$ADDR_LIST" << 'PYEOF'
-import sys, json
-req_file, out_file = sys.argv[1], sys.argv[2]
-with open(req_file) as f:
-    req = json.load(f)
-prefixes = req.get("prefixes", [])
-domains  = req.get("domains", [])
-wildcards = req.get("wildcards", [])
-with open(out_file, "w") as f:
-    for p in prefixes:
-        f.write(p + "\n")
-    # Domains are resolved by DNS and added dynamically by dnsmasq ipset
-    for d in domains:
-        f.write(d + "\n")
-PYEOF
+# Берём только IPv4-префиксы вида a.b.c.d[/n] из массива "prefixes" (без python/jq)
+sed -n 's/.*"prefixes" *: *\[\([^]]*\)\].*/\1/p' "\$REQUEST" | tr ',' '\n' | tr -d ' "' \\
+    | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(/[0-9]+)?\$' > "\$ADDR_LIST" || : > "\$ADDR_LIST"
 
 # Flush existing mangle marks
 iptables -t mangle -F vpn-black 2>/dev/null || true
@@ -819,9 +803,30 @@ WATCHER_EOF
 TAG=""           # unique install tag (hex)
 MODE_V6=0        # 1 if IPv6 is available
 
+# Ставим недостающее ДО require_cmd. kmod-* в Entware нет — модули ядра идут с прошивкой.
+ensure_packages() {
+    command -v opkg >/dev/null 2>&1 \
+        || die "opkg не найден: Entware не установлен или вы не в его оболочке"
+    local pkgs=""
+    [ -x /opt/sbin/ip ] || pkgs="$pkgs ip-full"
+    command -v iptables >/dev/null 2>&1 || pkgs="$pkgs iptables"
+    command -v sha256sum >/dev/null 2>&1 || pkgs="$pkgs coreutils-sha256sum"
+    command -v curl >/dev/null 2>&1 || pkgs="$pkgs curl"
+    [ -x /opt/sbin/crond ] || [ -x /opt/sbin/cron ] || pkgs="$pkgs cron"
+    if [ -n "$pkgs" ]; then
+        log "Installing Entware packages:$pkgs"
+        opkg update >/dev/null 2>&1 || warn "opkg update failed (continuing)"
+        # shellcheck disable=SC2086
+        opkg install $pkgs || die "opkg install$pkgs failed"
+    fi
+    [ -c /dev/net/tun ] || warn "/dev/net/tun нет: включите компонент «Модули ядра подсистемы Netfilter»/«Пакеты OPKG» и OpenVPN/WireGuard-клиент в прошивке Keenetic"
+}
+
 main_install() {
     require_root
-    require_cmd ip iptables sha256sum wget
+    ensure_packages
+    require_cmd ip iptables sha256sum
+    command -v wget >/dev/null 2>&1 || command -v curl >/dev/null 2>&1 || die "Нужен wget или curl"
 
     log "=== Meridian-style VPN Installer for Keenetic/Entware ==="
 
@@ -867,14 +872,14 @@ RANGE
         log "Generated device ID: $device_id"
     fi
 
-    # Read password: ENV → stdin → interactive prompt
+    # Read password: ENV → /dev/tty (работает и при `wget -O- | sh`)
     local password=""
     if [ -n "${ACTIVATION_KEY:-}" ]; then
         password="$ACTIVATION_KEY"
         log "Using activation key from ACTIVATION_KEY env var"
-    elif [ -t 0 ]; then
+    elif [ -r /dev/tty ]; then
         printf "Enter your VPN activation key: "
-        read -r password
+        read -r password </dev/tty
     else
         read -r password
     fi
@@ -930,17 +935,17 @@ CONF_EOF
     write_policy_watcher "$lan_iface" "$lan_cidr"
     write_init_script
 
-    # Install Entware packages needed
-    log "Installing required packages..."
-    opkg update >/dev/null 2>&1 || warn "opkg update failed (continuing)"
-    opkg install iptables kmod-ipt-conntrack kmod-nft-compat ip-full 2>/dev/null \
-        || warn "Some packages may already be installed"
-
     # Enable IP forwarding
     echo 1 > /proc/sys/net/ipv4/ip_forward
     if ! grep -q "net.ipv4.ip_forward=1" /opt/etc/sysctl.conf 2>/dev/null; then
         echo "net.ipv4.ip_forward=1" >> /opt/etc/sysctl.conf
     fi
+
+    # Режим маршрутизации: off (по умолчанию) | white (весь LAN через VPN) | black (только списки)
+    # Применяет policy-watcher.sh. Меняется: VPN_MODE=white sh install.sh
+    local vpn_mode="${VPN_MODE:-off}"
+    printf '{"request_id":"install-%s","mode":"%s","prefixes":[]}\n' "$TAG" "$vpn_mode" \
+        > "$STATE_DIR/policy-request.json"
 
     # Mark as ready
     touch "$STATE_DIR/install-ready"
@@ -955,6 +960,8 @@ CONF_EOF
 
     # Auto-start
     /opt/etc/init.d/S95vpn start
+    "$STATE_DIR/policy-watcher.sh" || warn "policy-watcher: первичное применение режима не удалось"
+    log "Режим маршрутизации: $vpn_mode (включить весь LAN через VPN: VPN_MODE=white)"
 }
 
 ##############################################################################
