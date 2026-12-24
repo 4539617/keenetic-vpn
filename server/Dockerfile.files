@@ -6,12 +6,17 @@ COPY server/ .
 RUN go mod tidy
 
 # Cross-compile vpn-core for all Keenetic architectures
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64       go build -ldflags="-s -w" -o /out/vpn-core-amd64   ./cmd/vpn-core && \
-    CGO_ENABLED=0 GOOS=linux GOARCH=arm64        go build -ldflags="-s -w" -o /out/vpn-core-arm64   ./cmd/vpn-core && \
-    CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7  go build -ldflags="-s -w" -o /out/vpn-core-arm     ./cmd/vpn-core && \
-    CGO_ENABLED=0 GOOS=linux GOARCH=mips   GOMIPS=softfloat go build -ldflags="-s -w" -o /out/vpn-core-mips    ./cmd/vpn-core && \
-    CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat go build -ldflags="-s -w" -o /out/vpn-core-mipsle  ./cmd/vpn-core && \
-    cd /out && sha256sum vpn-core-* > SHA256SUMS && echo "1" > VERSION
+RUN for t in amd64 arm64 arm mips mipsle; do \
+      case "$t" in \
+        arm)    ENVV="GOARCH=arm GOARM=7" ;; \
+        mips|mipsle) ENVV="GOARCH=$t GOMIPS=softfloat" ;; \
+        *)      ENVV="GOARCH=$t" ;; \
+      esac; \
+      for b in vpn-core vpn-panel; do \
+        env CGO_ENABLED=0 GOOS=linux $ENVV go build -ldflags="-s -w" -o /out/$b-$t ./cmd/$b || exit 1; \
+      done; \
+    done && \
+    cd /out && sha256sum vpn-core-* vpn-panel-* > SHA256SUMS && echo "1" > VERSION
 
 FROM nginx:alpine
 COPY --from=builder /out/ /usr/share/nginx/html/bin/

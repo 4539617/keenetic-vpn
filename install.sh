@@ -457,13 +457,17 @@ download_binary() {
 
     chmod 755 "$dest.tmp"
     # Бинарь не той архитектуры падает только при запуске ("Exec format error" / shell
-    # пытается исполнить ELF как скрипт). Без аргументов vpn-core обязан дойти до
-    # собственной проверки флагов и напечатать "-peer is required".
-    if [ "$name" = "vpn-core" ]; then
-        local probe_out
-        probe_out=$("$dest.tmp" 2>&1 </dev/null) || true
+    # пытается исполнить ELF как скрипт). vpn-core без аргументов обязан дойти до
+    # собственной проверки флагов и напечатать "-peer is required"; vpn-panel -check
+    # печатает "vpn-panel ok".
+    local probe_out expect=""
+    case "$name" in
+        vpn-core)  probe_out=$("$dest.tmp" 2>&1 </dev/null) || true; expect="-peer is required" ;;
+        vpn-panel) probe_out=$("$dest.tmp" -check 2>&1 </dev/null) || true; expect="vpn-panel ok" ;;
+    esac
+    if [ -n "$expect" ]; then
         case "$probe_out" in
-            *"-peer is required"*) ;;
+            *"$expect"*) ;;
             *) rm -f "$dest.tmp"
                die "$name ($arch) не запускается на этом устройстве — неверная архитектура. Запустите с ARCH_OVERRIDE=<mipsle|mips|arm|arm64|amd64>" ;;
         esac
@@ -532,6 +536,40 @@ wait_for_tun() {
 ##############################################################################
 # PANEL / HEALTH SUPERVISOR (Entware service)
 ##############################################################################
+
+# Веб-панель: отдельный сервис S96vpn-panel. Слушает только LAN-адрес роутера.
+write_panel_init() {
+    local lan_ip="$1"
+    cat > /opt/etc/init.d/S96vpn-panel << PANEL_EOF
+#!/bin/sh
+DESC="VPN web panel"
+PIDF=/var/run/vpn-panel.pid
+LISTEN="${lan_ip}:${PANEL_PORT}"
+
+start() {
+    if [ -f "\$PIDF" ] && kill -0 "\$(cat \$PIDF)" 2>/dev/null; then
+        echo "vpn-panel already running"; return 0
+    fi
+    "${BIN_DIR}/vpn-panel" -listen "\$LISTEN" >> /var/log/vpn-panel.log 2>&1 &
+    echo \$! > "\$PIDF"
+    echo "vpn-panel: http://\$LISTEN"
+}
+stop() {
+    [ -f "\$PIDF" ] && kill "\$(cat \$PIDF)" 2>/dev/null
+    rm -f "\$PIDF"
+}
+case "\$1" in
+    start)   start ;;
+    stop)    stop ;;
+    restart) stop; sleep 1; start ;;
+    status)
+        if [ -f "\$PIDF" ] && kill -0 "\$(cat \$PIDF)" 2>/dev/null; then echo "panel: running"; else echo "panel: stopped"; fi ;;
+    *) echo "Usage: \$0 {start|stop|restart|status}"; exit 1 ;;
+esac
+PANEL_EOF
+    chmod 755 /opt/etc/init.d/S96vpn-panel
+    log "Panel init script written: /opt/etc/init.d/S96vpn-panel"
+}
 
 write_init_script() {
     local svc_file="/opt/etc/init.d/S95vpn"
@@ -698,6 +736,10 @@ wait_tun() {
 run_supervisor() {
     kill_supervisor
     echo \$\$ > "\$SUP_PID_FILE"
+    # Правила iptables живут в RAM и пропадают при перезагрузке, а status-файл на
+    # флешке остаётся и говорит "уже применено". Сбрасываем его при старте, чтобы
+    # watcher заново применил сохранённый режим.
+    rm -f "\$STATE_DIR/policy-host-status.json"
     local consecutive_fail=0
     local current_peer="\$PEER"
 
@@ -967,6 +1009,7 @@ RANGE
 
     # Download VPN binary
     download_binary "vpn-core" "$arch"
+    download_binary "vpn-panel" "$arch"
 
     # Write config
     cat > "$STATE_DIR/vpn.conf" << CONF_EOF
@@ -983,6 +1026,7 @@ CONF_EOF
     write_supervisor "$peer" "$VPN_SERVER_RELAY" "$device_id" "$lan_iface" "$lan_cidr" "$wan_iface"
     write_policy_watcher "$lan_iface" "$lan_cidr"
     write_init_script
+    write_panel_init "$lan_ip"
 
     # Enable IP forwarding
     echo 1 > /proc/sys/net/ipv4/ip_forward
@@ -1009,6 +1053,9 @@ CONF_EOF
 
     # Auto-start
     /opt/etc/init.d/S95vpn start
+    /opt/etc/init.d/S96vpn-panel restart
+    sleep 1
+    log "Веб-панель: http://$lan_ip:$PANEL_PORT"
     "$STATE_DIR/policy-watcher.sh" || warn "policy-watcher: первичное применение режима не удалось"
     log "Режим маршрутизации: $vpn_mode (включить весь LAN через VPN: VPN_MODE=white)"
 }
@@ -1035,8 +1082,9 @@ main_uninstall() {
     # Remove cron entry
     rm -f /opt/etc/cron.d/vpn
 
-    # Remove init script
-    rm -f /opt/etc/init.d/S95vpn
+    # Remove init scripts
+    /opt/etc/init.d/S96vpn-panel stop 2>/dev/null || true
+    rm -f /opt/etc/init.d/S95vpn /opt/etc/init.d/S96vpn-panel
 
     log "VPN uninstalled. State directory preserved: $STATE_DIR"
     log "To fully remove: rm -rf $STATE_DIR"
