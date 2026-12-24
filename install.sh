@@ -732,6 +732,10 @@ run_supervisor() {
         # Monitor loop
         while true; do
             sleep 10
+            # Применяем policy-request.json из этого же цикла: crond на Keenetic не
+            # читает /opt/etc/cron.d и часто не запущен, а supervisor работает всегда.
+            [ -x "\$STATE_DIR/policy-watcher.sh" ] && \\
+                "\$STATE_DIR/policy-watcher.sh" >> /var/log/vpn-policy.log 2>&1
             if [ ! -f "\$PID_FILE" ] || ! kill -0 "\$(cat \$PID_FILE)" 2>/dev/null; then
                 echo "vpn-core died, restarting..."
                 break
@@ -836,13 +840,9 @@ WATCHER_EOF
     chmod 755 "$STATE_DIR/policy-watcher.sh"
     log "Policy watcher script written"
 
-    # Register in crond
-    if ! grep -q "policy-watcher" /opt/etc/cron.d/vpn 2>/dev/null; then
-        mkdir -p /opt/etc/cron.d
-        echo "*/1 * * * * root $STATE_DIR/policy-watcher.sh >> /var/log/vpn-policy.log 2>&1" \
-            > /opt/etc/cron.d/vpn
-        log "Policy watcher added to crond (every 1 min)"
-    fi
+    # Раньше watcher регистрировался в /opt/etc/cron.d/vpn, но BusyBox crond этот
+    # каталог не читает. Теперь его вызывает supervisor (раз в ~10 с).
+    rm -f /opt/etc/cron.d/vpn
 }
 
 ##############################################################################
