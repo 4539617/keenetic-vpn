@@ -97,6 +97,11 @@ func (t *TUN) SetupAddr(addr string) error {
 	}
 
 	// Use `ip addr add` — simpler than raw ioctl, works on all Linux.
+	// TUN остаётся открытым между переподключениями, поэтому адрес с прошлой
+	// попытки уже висит на интерфейсе, и повторный add падает ("File exists").
+	// Сначала убираем его (ошибку игнорируем: на первой попытке его нет).
+	// del+add, а не `replace`: в BusyBox ip команды replace нет.
+	_ = exec.Command("ip", "addr", "del", addr, "dev", t.name).Run()
 	if err := exec.Command("ip", "addr", "add", addr, "dev", t.name).Run(); err != nil {
 		return fmt.Errorf("ip addr add: %w", err)
 	}
