@@ -34,7 +34,45 @@ const (
 	maxPacketSize  = 65535
 	handshakeTimeout = 10 * time.Second
 	frameHeaderSize  = 4
+
+	// errorBackoff — пауза после ошибки в бесконечном цикле, чтобы устойчивая
+	// ошибка (сломанный TUN, нехватка дескрипторов) не превращалась в
+	// горячий цикл, пишущий в лог миллионы строк в секунду.
+	errorBackoff = time.Second
+
+	// logInterval — не чаще одной строки лога на ключ за этот интервал.
+	logInterval = 10 * time.Second
 )
+
+var (
+	logMu   sync.Mutex
+	logLast = map[string]time.Time{}
+	logSupp = map[string]int{}
+)
+
+// logLimited пишет в лог не чаще одного раза за logInterval на key; число
+// пропущенных за это время сообщений добавляется к следующей записи.
+// Нужна для сообщений, частоту которых определяет не мы: ошибки на каждый
+// пакет и подключения посторонних сканеров на открытом порту.
+func logLimited(key, format string, args ...any) {
+	logMu.Lock()
+	now := time.Now()
+	if last, ok := logLast[key]; ok && now.Sub(last) < logInterval {
+		logSupp[key]++
+		logMu.Unlock()
+		return
+	}
+	logLast[key] = now
+	skipped := logSupp[key]
+	logSupp[key] = 0
+	logMu.Unlock()
+
+	msg := fmt.Sprintf(format, args...)
+	if skipped > 0 {
+		msg += fmt.Sprintf(" (+%d similar suppressed)", skipped)
+	}
+	log.Print(msg)
+}
 
 // Gateway is the server-side VPN endpoint.
 type Gateway struct {
@@ -133,7 +171,8 @@ func (g *Gateway) Run() error {
 			if g.closed.Load() {
 				return nil
 			}
-			log.Printf("gateway: accept error: %v", err)
+			logLimited("accept", "gateway: accept error: %v", err)
+			time.Sleep(errorBackoff)
 			continue
 		}
 		go g.handleConn(conn)
@@ -153,8 +192,6 @@ func (g *Gateway) Close() error {
 func (g *Gateway) handleConn(conn net.Conn) {
 	defer conn.Close()
 	remote := conn.RemoteAddr().String()
-	log.Printf("gateway: new connection from %s", remote)
-
 	conn.SetDeadline(time.Now().Add(handshakeTimeout))
 
 	// Read handshake
@@ -165,7 +202,7 @@ func (g *Gateway) handleConn(conn net.Conn) {
 	}
 	dec := json.NewDecoder(io.LimitReader(conn, 4096))
 	if err := dec.Decode(&hs); err != nil {
-		log.Printf("gateway: %s handshake error: %v", remote, err)
+		logLimited("handshake", "gateway: %s handshake error: %v", remote, err)
 		conn.Write([]byte(`{"error":"bad handshake"}` + "\n"))
 		return
 	}
@@ -180,7 +217,7 @@ func (g *Gateway) handleConn(conn net.Conn) {
 
 	// Validate token
 	if g.cfg.ValidateToken != nil && !g.cfg.ValidateToken(hs.DeviceID, hs.Token) {
-		log.Printf("gateway: %s auth rejected device=%s", remote, hs.DeviceID)
+		logLimited("auth", "gateway: %s auth rejected device=%s", remote, hs.DeviceID)
 		conn.Write([]byte(`{"error":"unauthorized"}` + "\n"))
 		return
 	}
@@ -237,7 +274,7 @@ func (g *Gateway) peerReader(p *peer) {
 		}
 		length := binary.BigEndian.Uint32(buf[:frameHeaderSize])
 		if length == 0 || length > maxPacketSize {
-			log.Printf("gateway: device=%s invalid packet length %d", p.deviceID, length)
+			logLimited("badlen", "gateway: device=%s invalid packet length %d", p.deviceID, length)
 			return
 		}
 		// Read packet
@@ -249,7 +286,7 @@ func (g *Gateway) peerReader(p *peer) {
 
 		// Write to TUN (kernel routes it to internet via NAT)
 		if _, err := g.tun.Write(pkt[:length]); err != nil {
-			log.Printf("gateway: tun write error: %v", err)
+			logLimited("tunwrite", "gateway: tun write error: %v", err)
 		}
 	}
 }
@@ -266,7 +303,8 @@ func (g *Gateway) tunReader() {
 			if g.closed.Load() {
 				return
 			}
-			log.Printf("gateway: tun read error: %v", err)
+			logLimited("tunread", "gateway: tun read error: %v", err)
+			time.Sleep(errorBackoff)
 			continue
 		}
 		if n < 20 {
@@ -294,7 +332,7 @@ func (g *Gateway) tunReader() {
 		// Frame the packet
 		binary.BigEndian.PutUint32(hdr, uint32(n))
 		if _, err := target.conn.Write(buf[:frameHeaderSize+n]); err != nil {
-			log.Printf("gateway: write to device=%s error: %v", target.deviceID, err)
+			logLimited("peerwrite", "gateway: write to device=%s error: %v", target.deviceID, err)
 		}
 	}
 }

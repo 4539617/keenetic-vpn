@@ -9,6 +9,13 @@
 #   docker compose pull && docker compose up -d --build
 # ============================================================
 
+# Ротация логов: без лимита json-file растёт бесконечно (relay однажды занял 44 ГБ)
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
 
   # ----------------------------------------------------------
@@ -21,6 +28,7 @@ services:
     image: vpn-api:latest
     container_name: vpn-api
     restart: unless-stopped
+    logging: *default-logging
     ports:
       - "${API_PORT:-8443}:8443"
     volumes:
@@ -49,6 +57,7 @@ services:
     image: vpn-gateway:latest
     container_name: vpn-gateway
     restart: unless-stopped
+    logging: *default-logging
     ports:
       - "${GATEWAY_PORT:-56000}:56000/tcp"
     cap_add:
@@ -83,6 +92,7 @@ services:
     image: vpn-gateway:latest
     container_name: vpn-relay
     restart: unless-stopped
+    logging: *default-logging
     ports:
       - "${RELAY_PORT:-56004}:56000/tcp"
     cap_add:
@@ -111,6 +121,7 @@ services:
     image: vpn-files:latest
     container_name: vpn-files
     restart: unless-stopped
+    logging: *default-logging
     ports:
       - "${FILES_PORT:-8080}:8080"
     environment:

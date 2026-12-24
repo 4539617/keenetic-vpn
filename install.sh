@@ -56,19 +56,40 @@ require_cmd() {
     done
 }
 
+# elf_endian — порядок байт по ELF-заголовку системного бинаря (EI_DATA, 5-й байт:
+# 1 = little-endian, 2 = big-endian). uname -m на Keenetic печатает "mips" и для
+# little-endian, а `od -t` в BusyBox отсутствует, поэтому читаем байт через dd+tr.
+elf_endian() {
+    local probe b
+    for probe in /bin/busybox /bin/sh /bin/ls /opt/bin/busybox; do
+        [ -f "$probe" ] || continue
+        b=$(dd if="$probe" bs=1 skip=5 count=1 2>/dev/null | tr '\001\002' '12')
+        case "$b" in
+            1) echo little; return 0 ;;
+            2) echo big; return 0 ;;
+        esac
+    done
+    echo unknown
+}
+
 detect_arch() {
-    local arch
+    local arch endian
     arch=$(uname -m)
+    if [ -n "${ARCH_OVERRIDE:-}" ]; then
+        echo "$ARCH_OVERRIDE"
+        return 0
+    fi
     case "$arch" in
         aarch64|arm64)   echo "arm64" ;;
         armv7*)          echo "arm" ;;
         mips)
-            # Keenetic MIPS: check endianness
-            if echo "I" | od -to2 | head -1 | grep -q "000011"; then
-                echo "mipsle"
-            else
-                echo "mips"
-            fi
+            # Keenetic MIPS: порядок байт решает ELF-заголовок, а не uname
+            endian=$(elf_endian)
+            case "$endian" in
+                little) echo "mipsle" ;;
+                big)    echo "mips" ;;
+                *)      die "Cannot detect MIPS endianness. Set ARCH_OVERRIDE=mipsle (or mips) and re-run" ;;
+            esac
             ;;
         mipsel|mips64el) echo "mipsle" ;;
         x86_64)          echo "amd64" ;;
@@ -434,8 +455,21 @@ download_binary() {
         mv "$sumfile.tmp" "$sumfile"
     fi
 
+    chmod 755 "$dest.tmp"
+    # Бинарь не той архитектуры падает только при запуске ("Exec format error" / shell
+    # пытается исполнить ELF как скрипт). Без аргументов vpn-core обязан дойти до
+    # собственной проверки флагов и напечатать "-peer is required".
+    if [ "$name" = "vpn-core" ]; then
+        local probe_out
+        probe_out=$("$dest.tmp" 2>&1 </dev/null) || true
+        case "$probe_out" in
+            *"-peer is required"*) ;;
+            *) rm -f "$dest.tmp"
+               die "$name ($arch) не запускается на этом устройстве — неверная архитектура. Запустите с ARCH_OVERRIDE=<mipsle|mips|arm|arm64|amd64>" ;;
+        esac
+    fi
+
     mv "$dest.tmp" "$dest"
-    chmod 755 "$dest"
     log "$name installed to $dest"
 }
 
@@ -832,7 +866,7 @@ main_install() {
 
     # Detect environment
     local arch
-    arch=$(detect_arch)
+    arch=$(detect_arch) || exit 1
     log "Architecture: $arch"
 
     local lan_iface wan_iface lan_ip lan_cidr
