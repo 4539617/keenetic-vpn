@@ -43,7 +43,12 @@ type TUN struct {
 // Open creates or opens a named TUN interface.
 // If name is empty, the kernel assigns a name (tun0, tun1, …).
 func Open(name string, mtu int) (*TUN, error) {
-	f, err := os.OpenFile(tunPath, os.O_RDWR, 0)
+	// Порядок важен. os.OpenFile регистрирует файл в epoll сразу при открытии,
+	// когда /dev/net/tun ещё не привязан к интерфейсу: ядро отвечает EPOLLERR, и
+	// каждый Read дальше падает с "not pollable". Поэтому: открыть дескриптор,
+	// TUNSETIFF, включить O_NONBLOCK и только потом os.NewFile (он увидит
+	// неблокирующий режим и зарегистрирует файл в epoll уже привязанным).
+	fd, err := syscall.Open(tunPath, syscall.O_RDWR|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", tunPath, err)
 	}
@@ -56,13 +61,19 @@ func Open(name string, mtu int) (*TUN, error) {
 
 	if _, _, errno := syscall.Syscall(
 		syscall.SYS_IOCTL,
-		f.Fd(),
+		uintptr(fd),
 		ioctlTUNSETIFF,
 		uintptr(unsafe.Pointer(&req)),
 	); errno != 0 {
-		f.Close()
+		syscall.Close(fd)
 		return nil, fmt.Errorf("TUNSETIFF: %w", errno)
 	}
+
+	if err := syscall.SetNonblock(fd, true); err != nil {
+		syscall.Close(fd)
+		return nil, fmt.Errorf("set nonblock: %w", err)
+	}
+	f := os.NewFile(uintptr(fd), tunPath)
 
 	assignedName := strings.TrimRight(string(req.name[:]), "\x00")
 	if mtu <= 0 {
