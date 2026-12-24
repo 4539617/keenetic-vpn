@@ -609,8 +609,21 @@ BIN_DIR="${BIN_DIR}"
 STATE_DIR="${STATE_DIR}"
 
 PID_FILE="/var/run/vpn-core.pid"
+SUP_PID_FILE="/var/run/vpn-supervisor.pid"
 LOG_FILE="/var/log/vpn-core.log"
 READY_FILE="\${STATE_DIR}/tun-ready"
+
+# Останавливает цикл supervisor. Без этого "stop" убивал только vpn-core, а
+# supervisor тут же запускал его снова, и после переустановки работало несколько
+# supervisor одновременно.
+kill_supervisor() {
+    if [ -f "\$SUP_PID_FILE" ]; then
+        local sp
+        sp=\$(cat "\$SUP_PID_FILE" 2>/dev/null)
+        [ -n "\$sp" ] && [ "\$sp" != "\$\$" ] && kill "\$sp" 2>/dev/null || true
+        rm -f "\$SUP_PID_FILE"
+    fi
+}
 
 fw_up() {
     # Remove quarantine
@@ -683,6 +696,8 @@ wait_tun() {
 }
 
 run_supervisor() {
+    kill_supervisor
+    echo \$\$ > "\$SUP_PID_FILE"
     local consecutive_fail=0
     local current_peer="\$PEER"
 
@@ -732,7 +747,7 @@ run_supervisor() {
 
 case "\$1" in
     start) run_supervisor ;;
-    stop)  stop_core ;;
+    stop)  kill_supervisor; stop_core ;;
     *)     echo "Usage: \$0 {start|stop}"; exit 1 ;;
 esac
 SUPER_EOF

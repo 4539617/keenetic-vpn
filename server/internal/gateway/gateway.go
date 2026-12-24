@@ -230,11 +230,11 @@ func (g *Gateway) handleConn(conn net.Conn) {
 	}
 
 	// Send OK + assigned IP
-	resp, _ := json.Marshal(map[string]string{
+	resp, _ := json.Marshal(map[string]any{
 		"status":      "ok",
 		"assigned_ip": assignedIP.String(),
 		"server_ip":   serverIP(g.cfg.TUNAddr),
-		"mtu":         fmt.Sprint(g.cfg.TUNMTU),
+		"mtu":         g.cfg.TUNMTU,
 	})
 	resp = append(resp, '\n')
 	conn.Write(resp)
